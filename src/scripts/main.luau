@@ -25,9 +25,29 @@ return function(CFG)
 local P = {}
 local C = CFG.pause
 local input = vise.input
+-- edgepad.asi reads the DualSense itself, because VISE's pad reading gets nothing in LMB.
+local BIT = { A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, LT = 6, RT = 7, LS = 10, RS = 11, DPAD_UP = 14, DPAD_RIGHT = 15, DPAD_DOWN = 16, DPAD_LEFT = 17 }
+local AXIS = { LX = "lx", LY = "ly", RX = "rx", RY = "ry", LT = "lt", RT = "rt" }
+local edge, edgeAt, told = nil, -9, false
+pcall(vise.events.on, "edgepad:state", function(v)
+	if type(v) == "string" then
+		local t = {}
+		for k, n in string.gmatch(v, '"(%a+)":(-?[%d%.]+)') do t[k] = tonumber(n) end
+		v = t
+	end
+	if type(v) ~= "table" or not v.b then return end
+	edge, edgeAt = v, vise.time.clock()
+	if not told then told = true; pcall(vise.events.emit, "edgepad:ok") end
+end)
+local function live() return edge and vise.time.clock() - edgeAt < 0.5 and edge or nil end
+local function padDown(n)
+	local e = live()
+	if e and BIT[n] and bit32.btest(e.b, bit32.lshift(1, BIT[n])) then return true end
+	return input.pad_is_down(n) == true
+end
 P.fake = nil
 local READ = {
-	pad = function(n) return input.pad_is_down(n) == true end, key = function(n) return input.is_down(n) == true end, vk = function(n) return input.is_key_down(n) == true end,
+	pad = padDown, key = function(n) return input.is_down(n) == true end, vk = function(n) return input.is_key_down(n) == true end,
 	game = function(h) local ok, down = pcall(vise.native.call, "PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, h); return ok and down == true end,
 }
 local seen, deaf, keep = { pad = {}, key = {}, vk = {}, game = {} }, { pad = {}, key = {}, vk = {}, game = {} }, { pad = {}, key = {}, vk = {}, game = {} }
@@ -58,7 +78,7 @@ P.is = function(n) if P.fake then return P.fake[n] == true end return ask("pad",
 P.key = function(n) if P.fake then return P.fake["key:" .. n] == true end return ask("key", n) end
 P.vk = function(n) if P.fake then return P.fake["vk:" .. n] == true end return ask("vk", n) end
 P.game = function(h) return ask("game", h) end
-P.axis = function(n) if P.fake then return P.fake[n] or 0 end return input.pad_axis(n) end
+P.axis = function(n) if P.fake then return P.fake[n] or 0 end local e = live() if e and AXIS[n] then return e[AXIS[n]] or 0 end return input.pad_axis(n) end
 local held = {}
 P.tapped = function(n)
 	if not P.fake then return input.just_pressed(n) and woke ~= ran end
